@@ -79,6 +79,33 @@ body.compact header{padding-top:6px} body.compact nav button{padding:6px 10px}
 body.compact main{padding:8px 12px 20px} body.compact .controls{margin-bottom:6px;gap:6px 10px}
 body.compact .controls select,body.compact .controls input[type=search]{padding:4px 8px} body.compact .toggle button{padding:4px 10px}
 body.compact .note{margin:0 0 6px;font-size:12px} body.compact .legend{margin-top:5px}
+/* На узких экранах локация и тип находятся в закреплённой ячейке станции. */
+@media (max-width:820px){
+  table.rail th.g, table.rail td.g, table.rail th.t, table.rail td.t{display:none}
+  table.rail th.ln, table.rail td.ln{
+    --station-width:clamp(90px,30vw,154px);
+    left:0;
+    width:var(--station-width);
+    min-width:var(--station-width);
+    max-width:var(--station-width);
+    white-space:normal;
+    overflow-wrap:anywhere;
+  }
+  table.rail td.ln::before{
+    content:attr(data-context);
+    display:block;
+    color:var(--ink2);
+    font-size:11px;
+    font-weight:400;
+    line-height:1.2;
+    margin-bottom:3px;
+  }
+  table.rail th.sub{white-space:normal;min-width:56px}
+  table.rail td.c, table.rail td.e{height:36px}
+}
+@media (max-width:380px){
+  table.rail td.c, table.rail td.e, table.rail th.sub{padding-inline:2px}
+}
 </style>
 </head>
 <body class="compact">
@@ -107,7 +134,7 @@ body.compact .note{margin:0 0 6px;font-size:12px} body.compact .legend{margin-to
   <div class="controls">
     <label id="lDrop" class="hidden">Сдача порожнего<select id="fDrop"></select></label>
     <label>Поставщик<select id="fSup"></select></label>
-    <label>Линия<input id="fQ" type="search" placeholder="поиск"></label>
+    <label><span id="searchLabel">Линия</span><input id="fQ" type="search" placeholder="поиск"></label>
     <div class="toggle" id="mode"><button aria-pressed="true" data-m="rate">ставки</button><button aria-pressed="false" data-m="sup">поставщик</button></div>
     <label class="chk"><input type="checkbox" id="fAll" checked> <span id="fAllL">все линии и порты макета</span></label>
     <label class="chk"><input type="checkbox" id="fBig"> крупнее</label>
@@ -208,15 +235,52 @@ const sizeLbl=s=>s==='20DC'?"20'":s==='40HC'?"40'":s;
 const rub=r=>(KURS_TK&&r[F.line]==='TransContainer'&&r[F.cur]==='USD'&&r[F.price]!=null)?Math.round(r[F.price]*KURS_TK):null;
 const rubTag=r=>{const v=rub(r); return v?`<small class="rub">${fmt(v)} ₽</small>`:'';};
 function fill(sel,items,first){ sel.innerHTML=(first?`<option value="${esc(first[0])}">${esc(first[1])}</option>`:'')+items.map(v=>`<option>${esc(v)}</option>`).join(''); }
+// COC и SOC используют общие морские фильтры, ЖД хранит собственный выбор.
+const seaFilters={supplier:'', query:'', showAll:true};
+const railFilters={supplier:'', query:'', showAll:true};
+const scrollPositions={COC:0, SOC:0, RAIL:0};
+
+function restoreFilters(){
+  const rail=st.tab==='RAIL';
+  const filters=rail ? railFilters : seaFilters;
+  const suppliers=new Set();
+  for(const row of ROWS){
+    if(live(row) && (row[F.svc]==='ЖД')===rail) suppliers.add(row[F.sup]);
+  }
+  fill($('#fSup'),[...suppliers].sort(),['','все']);
+  $('#fSup').value=filters.supplier;
+  $('#fQ').value=filters.query;
+  $('#fAll').checked=filters.showAll;
+  $('#searchLabel').textContent=rail ? 'Станция / сервис' : 'Линия';
+}
+
+function selectTab(button){
+  const next=button.dataset.tab;
+  if(next===st.tab) return;
+  const wrap=$('#mx').parentElement;
+  if(st.tab!=='best'){
+    scrollPositions[st.tab]=wrap.scrollLeft;
+    const filters=st.tab==='RAIL' ? railFilters : seaFilters;
+    filters.supplier=$('#fSup').value;
+    filters.query=$('#fQ').value;
+    filters.showAll=$('#fAll').checked;
+  }
+  st.tab=next;
+  document.querySelectorAll('nav button').forEach(tab=>tab.setAttribute('aria-selected',tab===button));
+  if(next!=='best') restoreFilters();
+  render();
+  if(next!=='best') wrap.scrollLeft=scrollPositions[next];
+}
+
 function init(){
   const act=ROWS.filter(live);
   $('#upd').textContent=UPDATED; $('#cnt').textContent=act.length?`действующих ставок: ${act.length}`:'ставок пока нет';
   $('#kurs').textContent=KURS_TK?` · Курс ТК ${KURS_TK.toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})}`:'';
-  const sups=[...new Set(act.map(r=>r[F.sup]))].sort(); fill($('#fSup'),sups,['','все']);
+  restoreFilters();
   const drops=[...new Set(act.filter(r=>r[F.drop]).map(r=>r[F.drop]))].sort((a,b)=>a.localeCompare(b,'ru'));
   fill($('#fDrop'),drops,[NOFR,NOFR]); fill($('#bDrop'),drops,[NOFR,NOFR]);
   const pols=PORTS.filter(p=>act.some(r=>r[F.pol]===p)); fill($('#bPol'),pols);
-  document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{st.tab=b.dataset.tab;document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected',x===b));render();});
+  document.querySelectorAll('nav button').forEach(button=>button.onclick=()=>selectTab(button));
   $('#mode').querySelectorAll('button').forEach(b=>b.onclick=()=>{st.mode=b.dataset.m;$('#mode').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));render();});
   ['#fDrop','#fSup','#fQ','#fAll','#bKind','#bPol','#bTerm','#bDrop','#bMk'].forEach(s=>$(s).addEventListener('input',render));
   $('#fBig').addEventListener('input',()=>document.body.classList.toggle('compact',!$('#fBig').checked));
@@ -284,8 +348,9 @@ function renderRail(){
   let pg=null, pt=null;
   lay.forEach((x,i)=>{
     const fg=x.g!==pg, ft=fg||x.t!==pt;
+    const context=x.g===THRU ? x.g : x.g+' · '+x.t;
     const gs=fg?lay.filter(y=>y.g===x.g).length:0, ts=ft?lay.filter(y=>y.g===x.g&&y.t===x.t).length:0;
-    h+=`<tr class="${fg&&pg?'sep':''}">${fg?`<td class="g first" rowspan="${gs}">${esc(x.g)}</td>`:''}${ft?`<td class="t" rowspan="${ts}">${esc(x.t)}</td>`:''}<td class="ln">${esc(x.n)}</td>`;
+    h+=`<tr class="${fg&&pg?'sep':''}">${fg?`<td class="g first" rowspan="${gs}">${esc(x.g)}</td>`:''}${ft?`<td class="t" rowspan="${ts}">${esc(x.t)}</td>`:''}<td data-context="${esc(context)}" class="ln">${esc(x.n)}</td>`;
     cities.forEach(c=>{
       const rs=cellAll(x.n,c);
       for(let k=0;k<3;k++){
@@ -305,11 +370,17 @@ function offer(r,mk,rail){ return `<div class="offer"><div class="row"><span>${e
 function openSheet(title,sub,rs,rail){ $('#sh').textContent=title; $('#ss').textContent=sub;
   $('#sb').innerHTML=[...rs].sort((a,b)=>(rail?railCol(a)-railCol(b):String(a[F.size]).localeCompare(String(b[F.size])))||a[F.price]-b[F.price]).map(r=>offer(r,0,rail)).join(''); $('#sheet').classList.remove('hidden'); $('#veil').classList.remove('hidden'); }
 function closeSheet(){ $('#sheet').classList.add('hidden'); $('#veil').classList.add('hidden'); }
+function matchesTerminal(row,terminal){
+  if(!terminal) return true;
+  const names=String(row[F.term]||'').toLowerCase().split(',').map(name=>name.trim());
+  return names.includes(terminal) || (terminal==='врангель' && names.includes('ппк-1'));
+}
+
 function renderBest(){
   const kind=$('#bKind').value; $('#lbDrop').classList.toggle('hidden',kind!=='COC');
   const mk=+$('#bMk').value||0, term=$('#bTerm').value, pol=$('#bPol').value;
   const bdrop=$('#bDrop').value||NOFR;
-  let rows=pool(kind,bdrop,'').filter(r=>r[F.pol]===pol && (!term||String(r[F.term]||'').toLowerCase().includes(term)) && !(r[F.svc]===THRU && kind==='COC' && bdrop!==NOFR));
+  let rows=pool(kind,bdrop,'').filter(r=>r[F.pol]===pol && matchesTerminal(r,term) && !(r[F.svc]===THRU && kind==='COC' && bdrop!==NOFR));
   const list=(size)=>{const a=rows.filter(r=>r[F.size]===size).sort((x,y)=>x[F.price]-y[F.price]).slice(0,5);
     return a.length?a.map((r,i)=>`<div class="offer"><div class="row"><span><span class="rank">${i+1}</span>${esc(r[F.line])} · ${esc(r[F.sup])}<br><span class="meta">${esc(r[F.term])}${r[F.drop]?' · сдача '+esc(r[F.drop]):''}</span></span><b>${fmt(r[F.price]+mk)}${mk?` <span class="meta">(${fmt(r[F.price])})</span>`:''}${rubTag(r)}</b></div><div class="meta">до ${esc(r[F.until])} · ${esc(r[F.comp])}</div></div>`).join(''):'<div class="empty">Нет действующих ставок.</div>';};
   $('#b20').innerHTML=list('20DC'); $('#b40').innerHTML=list('40HC');
